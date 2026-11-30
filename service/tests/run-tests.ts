@@ -2120,6 +2120,60 @@ const tests: TestCase[] = [
         },
     },
     {
+        name: 'instagramHandler uses a kkinstagram CDN redirect without fetching the CDN',
+        run: async () => {
+            const originalFetch = globalThis.fetch;
+            const requested: string[] = [];
+            globalThis.fetch = async (input, init) => {
+                const url = String(input);
+                requested.push(url);
+                if (url.includes('instagram.com/p/KkRedirectPost/embed/captioned')) {
+                    return new Response('<div class="Caption">A post caption</div>', { status: 200 });
+                }
+                if (url.includes('www.instagram.com/p/KkRedirectPost/')) {
+                    return new Response('', { status: 429 });
+                }
+                if (url.includes('vxinstagram.com')) {
+                    return new Response('', { status: 404 });
+                }
+                if (url.includes('kkinstagram.com/p/KkRedirectPost')) {
+                    assert.equal(init?.redirect, 'manual');
+                    return new Response(null, {
+                        status: 302,
+                        headers: { Location: 'https://scontent-iad3-1.cdninstagram.com/v/t51.82787-15/photo.jpg?x=1' },
+                    });
+                }
+                throw new Error(`Unexpected request: ${url}`);
+            };
+            try {
+                const response = await instagramHandler.handle('https://www.instagram.com/p/KkRedirectPost/', env);
+                assert.equal(response.success, true);
+                assert.equal(response.data?.image, 'https://kkinstagram.com/p/KkRedirectPost/');
+                assert.equal(requested.some((url) => url.includes('cdninstagram.com')), false);
+            } finally { globalThis.fetch = originalFetch; }
+        },
+    },
+    {
+        name: 'instagramHandler ignores kkinstagram redirects that leave Instagram CDN',
+        run: async () => {
+            const originalFetch = globalThis.fetch;
+            globalThis.fetch = async (input) => {
+                const url = String(input);
+                if (url.includes('instagram.com/p/KkBadRedirect/embed/captioned')) {
+                    return new Response('<div class="Caption">A post caption</div>', { status: 200 });
+                }
+                if (url.includes('kkinstagram.com/p/KkBadRedirect')) {
+                    return new Response(null, { status: 302, headers: { Location: 'https://www.instagram.com/accounts/login/' } });
+                }
+                return new Response('', { status: 404 });
+            };
+            try {
+                const response = await instagramHandler.handle('https://www.instagram.com/p/KkBadRedirect/', env);
+                assert.notEqual(response.data?.image, 'https://kkinstagram.com/p/KkBadRedirect/');
+            } finally { globalThis.fetch = originalFetch; }
+        },
+    },
+    {
         name: 'instagramHandler resolves share URLs through Instagram before rendering',
         run: async () => {
             const originalFetch = globalThis.fetch;
@@ -2443,10 +2497,10 @@ const tests: TestCase[] = [
                 assert.equal(response.data?.timestamp, '2026-07-17T21:24:44.000Z');
                 assert.deepEqual(requested, [
                     'https://www.instagram.com/p/Da6v0VOOeJL/embed/captioned/',
+                    'https://kkinstagram.com/reel/Da6v0VOOeJL/',
                     'https://snapsave.app/action.php?lang=en',
                     'https://www.instagram.com/reel/Da6v0VOOeJL/',
                     'https://vxinstagram.com/reel/Da6v0VOOeJL/',
-                    'https://kkinstagram.com/reel/Da6v0VOOeJL/',
                 ]);
             } finally {
                 globalThis.fetch = originalFetch;

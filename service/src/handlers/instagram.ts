@@ -22,10 +22,68 @@ const INSTAGRAM_TOTAL_TIMEOUT_MS = 3500;
 const INSTAGRAM_NATIVE_TIMEOUT_MS = 2200;
 const INSTAGRAM_CANONICAL_TIMEOUT_MS = 1200;
 const INSTAGRAM_VX_TIMEOUT_MS = 1200;
-const INSTAGRAM_KK_TIMEOUT_MS = 600;
+const INSTAGRAM_KK_TIMEOUT_MS = 2500;
 const INSTAGRAM_STATS_TIMEOUT_MS = 650;
 const INSTAGRAM_POSTER_TIMEOUT_MS = 800;
 const INSTAGRAM_MAX_CAROUSEL_ITEMS = 20;
+
+// ========== KKInstagram Probe ==========
+// KKInstagram answers with a redirect to Instagram's CDN. Read only the
+// redirect: Instagram's CDN often refuses Worker IPs, while Discord fetches the
+// final media itself. The probe starts alongside the first fallback providers
+// so it never waits behind the slower canonical and Vx page scrapes.
+type KkProbeResult = { available: boolean; isVideo: boolean };
+
+function isInstagramCdnUrl(value: string): boolean {
+    try {
+        const host = new URL(value).hostname;
+        return host.endsWith('.cdninstagram.com') || host.endsWith('.fbcdn.net');
+    } catch {
+        return false;
+    }
+}
+
+function looksLikeInstagramVideoUrl(value: string): boolean {
+    try {
+        const path = new URL(value).pathname.toLowerCase();
+        return path.endsWith('.mp4') || path.startsWith('/o1/v/') || path.includes('/v/t16/') || path.includes('/v/t50.');
+    } catch {
+        return false;
+    }
+}
+
+async function probeKkInstagram(kkMediaUrl: string, timeoutMs: number): Promise<KkProbeResult> {
+    try {
+        const response = await fetchWithTimeout(kkMediaUrl, {
+            redirect: 'manual',
+            headers: {
+                'Accept': 'image/*,video/*',
+                'Range': 'bytes=0-0',
+                'User-Agent': 'Discordbot/2.0',
+            },
+        }, timeoutMs);
+        // Only the headers matter; release the body so the Worker does not
+        // keep an unread response open.
+        response.body?.cancel().catch(() => {});
+        const location = response.headers.get('Location') || '';
+        if (response.status >= 300 && response.status < 400 && location) {
+            const target = new URL(location, kkMediaUrl).toString();
+            if (!isInstagramCdnUrl(target)) return { available: false, isVideo: false };
+            return { available: true, isVideo: looksLikeInstagramVideoUrl(target) };
+        }
+        const contentType = response.headers.get('Content-Type') || '';
+        if (response.ok && (contentType.startsWith('image/') || contentType.startsWith('video/'))) {
+            return { available: true, isVideo: contentType.startsWith('video/') };
+        }
+    } catch (error) {
+        console.warn('fallback_fetch_failed', {
+            platform: 'instagram',
+            provider: 'kkinstagram',
+            errorType: error instanceof Error ? error.name : 'unknown',
+        });
+    }
+    return { available: false, isVideo: false };
+}
 
 // ========== VxInstagram Scraper ==========
 // Scrapes vxinstagram.com for composite carousel images and metadata
@@ -416,6 +474,7 @@ const instagramResolver: PlatformHandler = {
 
         let nativeResult: HandlerResponse | undefined;
         let vxVideoFallback: HandlerResponse | undefined;
+        const kkMediaUrl = `https://kkinstagram.com/${parsed.type === 'reel' ? 'reel' : 'p'}/${parsed.shortcode}/`;
         try {
             const remainingProviderTime = createTimeoutBudget(INSTAGRAM_TOTAL_TIMEOUT_MS);
             const shortcodeTimestamp = deriveMetaShortcodeTimestamp(parsed.shortcode);
@@ -451,6 +510,10 @@ const instagramResolver: PlatformHandler = {
             ) {
                 return nativeResult;
             }
+
+            // KKInstagram is the steadiest media source, so start it now with
+            // its own timeout instead of whatever the page scrapes leave over.
+            const kkProbe = probeKkInstagram(kkMediaUrl, INSTAGRAM_KK_TIMEOUT_MS);
 
             // Instagram's embed document can be skeletal while the canonical
             // crawler response still contains the public creator, caption,
@@ -613,34 +676,12 @@ const instagramResolver: PlatformHandler = {
             // KKInstagram resolves the public post/reel to Instagram's CDN, so use
             // it as the media-only recovery path while preserving our own metadata
             // and branded rendering.
-            const kkMediaUrl = `https://kkinstagram.com/${parsed.type === 'reel' ? 'reel' : 'p'}/${parsed.shortcode}/`;
-            let kkAvailable = false;
-            let kkContentType = '';
-            try {
-                const kkResponse = await fetchWithTimeout(kkMediaUrl, {
-                    headers: {
-                        'Accept': 'image/*,video/*',
-                        'Range': 'bytes=0-0',
-                        'User-Agent': 'Discordbot/2.0',
-                    },
-                }, remainingProviderTime(INSTAGRAM_KK_TIMEOUT_MS));
-                kkContentType = kkResponse.headers.get('Content-Type') || '';
-                kkAvailable = kkResponse.ok && (
-                    kkContentType.startsWith('image/')
-                    || kkContentType.startsWith('video/')
-                );
-            } catch (error) {
-                console.warn('fallback_fetch_failed', {
-                    platform: 'instagram',
-                    provider: 'kkinstagram',
-                    errorType: error instanceof Error ? error.name : 'unknown',
-                });
-            }
+            const kk = await kkProbe;
 
             if (
-                kkAvailable
+                kk.available
                 && parsed.type === 'reel'
-                && kkContentType.startsWith('video/')
+                && kk.isVideo
             ) {
                 const embedDomain = env.EMBED_DOMAIN || 'fixembed.app';
                 return {
@@ -663,7 +704,7 @@ const instagramResolver: PlatformHandler = {
                 };
             }
 
-            if (kkAvailable && parsed.type !== 'reel') {
+            if (kk.available && parsed.type !== 'reel') {
                 return {
                     success: true,
                     source: 'fallback',
