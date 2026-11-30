@@ -4153,6 +4153,68 @@ const tests: TestCase[] = [
         },
     },
     {
+        name: 'Instagram Reel video relay falls back to the KKInstagram CDN file, not its landing page',
+        run: async () => {
+            const originalFetch = globalThis.fetch;
+            const originalWarn = console.warn;
+            const upstreamUrl = 'https://kkinstagram.com/reel/CdnRefusedWorker/';
+            const cdnUrl = 'https://instagram.fcpq7-1.fna.fbcdn.net/o1/v/t2/f2/m86/video.mp4?oh=sig';
+            const redirectModes: Array<RequestRedirect | undefined> = [];
+            globalThis.fetch = async (input, init) => {
+                assert.equal(String(input), upstreamUrl);
+                redirectModes.push(init?.redirect);
+                if (init?.redirect === 'manual') {
+                    assert.match(new Headers(init.headers).get('User-Agent') || '', /Discordbot/);
+                    return new Response(null, { status: 302, headers: { Location: cdnUrl } });
+                }
+                // Followed redirect: Instagram's CDN refuses the Worker.
+                return new Response('Forbidden', { status: 403, headers: { 'Content-Type': 'text/plain' } });
+            };
+            console.warn = () => {};
+
+            try {
+                const response = await app.request(
+                    '/video/instagram?url=' + encodeURIComponent(upstreamUrl),
+                    {},
+                    env,
+                );
+
+                assert.equal(response.status, 302);
+                assert.equal(response.headers.get('Location'), cdnUrl);
+                assert.deepEqual(redirectModes, [undefined, 'manual']);
+            } finally {
+                globalThis.fetch = originalFetch;
+                console.warn = originalWarn;
+            }
+        },
+    },
+    {
+        name: 'Instagram Reel video relay keeps the source redirect when KKInstagram leaves the CDN',
+        run: async () => {
+            const originalFetch = globalThis.fetch;
+            const originalWarn = console.warn;
+            const upstreamUrl = 'https://kkinstagram.com/reel/LandingOnly/';
+            globalThis.fetch = async (_input, init) => init?.redirect === 'manual'
+                ? new Response(null, { status: 301, headers: { Location: 'http://kkclip.com/open/ig/1/LandingOnly' } })
+                : new Response('Forbidden', { status: 403 });
+            console.warn = () => {};
+
+            try {
+                const response = await app.request(
+                    '/video/instagram?url=' + encodeURIComponent(upstreamUrl),
+                    {},
+                    env,
+                );
+
+                assert.equal(response.status, 302);
+                assert.equal(response.headers.get('Location'), upstreamUrl);
+            } finally {
+                globalThis.fetch = originalFetch;
+                console.warn = originalWarn;
+            }
+        },
+    },
+    {
         name: 'Instagram Reel video relay correlates upstream fetch failures',
         run: async () => {
             const originalFetch = globalThis.fetch;

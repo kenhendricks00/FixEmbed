@@ -63,6 +63,55 @@ function parseContentLength(value: string | null): number | null {
     return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
 }
 
+function isInstagramCdnHost(hostname: string): boolean {
+    return hostname === 'cdninstagram.com'
+        || hostname.endsWith('.cdninstagram.com')
+        || hostname === 'fbcdn.net'
+        || hostname.endsWith('.fbcdn.net');
+}
+
+/**
+ * KKInstagram sends only bot user agents to the video file; browsers and
+ * media proxies get a 301 to an HTML landing page. When the relay cannot stream
+ * a KKInstagram reel itself, hand the client the Instagram CDN file instead.
+ */
+async function resolveKkInstagramCdnUrl(videoUrl: string): Promise<string | null> {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 2000);
+    try {
+        const response = await fetch(videoUrl, {
+            redirect: 'manual',
+            signal: controller.signal,
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)',
+                'Accept': 'video/*,*/*',
+            },
+        });
+        response.body?.cancel().catch(() => {});
+        const location = response.headers.get('Location');
+        if (response.status < 300 || response.status >= 400 || !location) return null;
+        const target = new URL(location, videoUrl);
+        return target.protocol === 'https:' && isInstagramCdnHost(target.hostname.toLowerCase())
+            ? target.toString()
+            : null;
+    } catch {
+        return null;
+    } finally {
+        clearTimeout(timeoutId);
+    }
+}
+
+async function redirectToPlayableSource(
+    videoUrl: string,
+    provider: InstagramVideoProvider,
+    requestId: string,
+): Promise<Response> {
+    const target = provider === 'kkinstagram'
+        ? await resolveKkInstagramCdnUrl(videoUrl) || videoUrl
+        : videoUrl;
+    return redirectToSource(target, requestId);
+}
+
 function redirectToSource(videoUrl: string, requestId: string): Response {
     return new Response(null, {
         status: 302,
@@ -121,7 +170,7 @@ export async function relayInstagramVideo(c: FixEmbedContext): Promise<Response>
                 upstreamResponseMs,
                 failureStage: 'upstream_response',
             });
-            return redirectToSource(videoUrl, requestId);
+            return redirectToPlayableSource(videoUrl, provider, requestId);
         }
 
         const supportedMediaType = upstreamMediaType === 'video/mp4'
@@ -140,7 +189,7 @@ export async function relayInstagramVideo(c: FixEmbedContext): Promise<Response>
                 upstreamResponseMs,
                 failureStage: 'upstream_media_type',
             });
-            return redirectToSource(videoUrl, requestId);
+            return redirectToPlayableSource(videoUrl, provider, requestId);
         }
 
         console.info('instagram_video_relay', {
@@ -189,6 +238,6 @@ export async function relayInstagramVideo(c: FixEmbedContext): Promise<Response>
             failureStage: 'upstream_fetch',
             errorType: error instanceof Error ? error.name : 'unknown',
         });
-        return redirectToSource(videoUrl, requestId);
+        return redirectToPlayableSource(videoUrl, provider, requestId);
     }
 }
