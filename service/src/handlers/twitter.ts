@@ -203,7 +203,7 @@ type TwitterVerificationUser = {
     };
 };
 
-function twitterVerificationBadge(user?: TwitterVerificationUser): XVerificationBadge | undefined {
+export function twitterVerificationBadge(user?: TwitterVerificationUser): XVerificationBadge | undefined {
     const type = String(user?.verified_type ?? user?.verification?.type ?? '').toLowerCase();
     if (type === 'government') return 'government';
     if (type === 'business' || type === 'organization') return 'organization';
@@ -220,7 +220,7 @@ function twitterVerificationBadge(user?: TwitterVerificationUser): XVerification
     return undefined;
 }
 
-function highResolutionTwitterAvatar(avatarUrl: string): string {
+export function highResolutionTwitterAvatar(avatarUrl: string): string {
     try {
         const url = new URL(avatarUrl);
         if (url.hostname.toLowerCase() !== 'pbs.twimg.com') return avatarUrl;

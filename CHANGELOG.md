@@ -1,5 +1,11 @@
 ## Unreleased
 
+#### **X live broadcasts**
+- Added support for X live broadcast links (`x.com/i/broadcasts/<id>`, also on twitter.com, mobile.twitter.com, mobile.x.com, fxtwitter.com, vxtwitter.com, and fixupx.com). Before, FixEmbed only recognized `/status/` links, so the bot ignored broadcasts and the hosted service sent them straight back to X with no card.
+- A broadcast now gets an X card with the host's name, @handle, and avatar; the broadcast title; whether it is live now or has ended (with its length); the view count; the start time; and the current thumbnail as the large image. The card links to the original broadcast. The video itself is not embedded, because X streams broadcasts in a format Discord can't play.
+- Live broadcast cards are cached for at most one minute, so the thumbnail, view count, and live status stay current. Ended broadcasts use the normal five-minute cache.
+- Broadcast links always use FixEmbed's own card, even when the X provider is switched to FxTwitter or FixupX, because those services only redirect broadcasts back to X.
+
 #### **X videos**
 - Fixed videos missing from X posts that show the video in a website card, such as promoted posts with a "From google.com" card (for example, a GeminiApp post). X sends these videos only inside the card, not with the post's other media, so FixEmbed showed the text and stats with no video. The video now appears on the card, on the embed page, and in Discord's video player.
 - Fixed X videos showing "Image failed to load" in Discord when the post offers a 4K version. FixEmbed always sent the highest-quality file, which can be close to 100 MB, and Discord can't load files that large. FixEmbed now sends the best version up to 1080p, and a lower one when a long video at 1080p would still be very large.

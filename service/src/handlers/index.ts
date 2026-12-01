@@ -4,6 +4,7 @@
  */
 
 export { twitterHandler } from './twitter.ts';
+export { twitterBroadcastHandler } from './twitter_broadcast.ts';
 export { redditHandler } from './reddit.ts';
 export { blueskyHandler } from './bluesky.ts';
 export { instagramHandler } from './instagram.ts';
@@ -18,6 +19,7 @@ export { twitchHandler } from './twitch.ts';
 export { deviantartHandler } from './deviantart.ts';
 
 import { twitterHandler } from './twitter.ts';
+import { twitterBroadcastHandler } from './twitter_broadcast.ts';
 import { redditHandler } from './reddit.ts';
 import { blueskyHandler } from './bluesky.ts';
 import { instagramHandler } from './instagram.ts';
@@ -36,6 +38,7 @@ import { parseAtprotoPostUrl } from '../utils/atproto.ts';
 // All handlers in priority order
 export const handlers: PlatformHandler[] = [
     twitterHandler,
+    twitterBroadcastHandler,
     redditHandler,
     blueskyHandler,
     instagramHandler,

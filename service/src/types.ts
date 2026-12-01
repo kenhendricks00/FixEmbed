@@ -136,6 +136,12 @@ export interface HandlerResponse {
      * unverified AT Protocol app host). Routes treat it like an unknown link.
      */
     unsupported?: boolean;
+    /**
+     * Upper bound, in seconds, on how long this card may be cached. Used for
+     * cards that go stale quickly, such as a live X broadcast. The configured
+     * CACHE_TTL still applies when it is shorter.
+     */
+    cacheTtlSeconds?: number;
 }
 
 export interface HandlerOptions {

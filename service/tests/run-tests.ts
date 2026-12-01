@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { routeTests } from './routes.ts';
 import { redditVideoTests } from './reddit_video.ts';
+import { twitterBroadcastTests } from './twitter_broadcast.ts';
 
 import app, { STATUS_PROBES } from '../src/index.ts';
 import { findHandler } from '../src/handlers/index.ts';
@@ -334,6 +335,7 @@ async function signedRelayResponse(payload: unknown, secret: string): Promise<Re
 const tests: TestCase[] = [
     ...routeTests,
     ...redditVideoTests,
+    ...twitterBroadcastTests,
     {
         name: 'createTimeoutBudget caps provider time against one shared deadline',
         run: () => {

@@ -97,6 +97,19 @@ function cacheEnabled(value: unknown): boolean {
     return String(value).trim().toLowerCase() === 'true';
 }
 
+/** The card's own cap (live broadcasts) wins when it is shorter than CACHE_TTL. */
+export function effectiveCacheTtlSeconds(contextTtlSeconds: number, result: HandlerResponse): number {
+    const cap = Number(result.cacheTtlSeconds);
+    return Number.isFinite(cap) && cap > 0 ? Math.min(contextTtlSeconds, Math.floor(cap)) : contextTtlSeconds;
+}
+
+/** Read the TTL a stored entry was written with, so a short-lived card stays short-lived. */
+function storedTtlSeconds(response: Response, fallback: number): number {
+    const match = response.headers.get('Cache-Control')?.match(/s-maxage=(\d+)/);
+    const stored = match ? Number(match[1]) : NaN;
+    return Number.isFinite(stored) && stored > 0 ? Math.min(stored, fallback) : fallback;
+}
+
 function cacheTtlSeconds(value: unknown): number {
     const parsed = Number(value);
     if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_TTL_SECONDS;
@@ -156,9 +169,10 @@ export async function readCachedEmbed(
     try {
         const cached = await context.cache.match(context.key);
         if (!cached) return undefined;
+        const ttlSeconds = storedTtlSeconds(cached, context.ttlSeconds);
         const body = await cached.json() as CachedEmbedBody;
         if (!body?.success || !body.data) return undefined;
-        writeMemory(context.key.url, body, context.ttlSeconds);
+        writeMemory(context.key.url, body, ttlSeconds);
         return body;
     } catch (error) {
         console.warn('embed_cache_read_failed', {
@@ -177,11 +191,12 @@ export function rememberEmbed(
 ): void {
     if (!context || !isCacheableEmbed(result)) return;
     const body = cachedEmbedBody(platform, result);
-    writeMemory(context.key.url, body, context.ttlSeconds);
+    const ttlSeconds = effectiveCacheTtlSeconds(context.ttlSeconds, result);
+    writeMemory(context.key.url, body, ttlSeconds);
     const stored = new Response(JSON.stringify(body), {
         headers: {
             'Content-Type': 'application/json',
-            'Cache-Control': `public, max-age=0, s-maxage=${context.ttlSeconds}`,
+            'Cache-Control': `public, max-age=0, s-maxage=${ttlSeconds}`,
         },
     });
     const write = context.cache.put(context.key, stored).catch((error) => {

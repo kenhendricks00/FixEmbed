@@ -113,6 +113,22 @@ export function parseTwitterUrl(url: string): { username: string; tweetId: strin
 }
 
 /**
+ * Hosts that serve X live broadcasts at `/i/broadcasts/<id>`. The pattern is
+ * anchored to the host so `notx.com` or a broadcast path in a query string
+ * never matches.
+ */
+export const TWITTER_BROADCAST_PATTERN =
+    /^(?:https?:\/\/)?(?:(?:www|mobile)\.)?(?:twitter\.com|x\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com)\/i\/broadcasts\/([A-Za-z0-9]{8,32})(?:[/?#]|$)/i;
+
+/**
+ * Parse an X live broadcast URL such as `https://x.com/i/broadcasts/2ybpzvlpKYJlnP`.
+ */
+export function parseTwitterBroadcastUrl(url: string): { broadcastId: string } | null {
+    const match = url.trim().match(TWITTER_BROADCAST_PATTERN);
+    return match ? { broadcastId: match[1] } : null;
+}
+
+/**
  * Parse Reddit post URL
  */
 export function parseRedditUrl(url: string): { subreddit: string; postId: string } | null {

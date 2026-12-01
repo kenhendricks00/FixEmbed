@@ -10,6 +10,9 @@ from fixembed.atproto import AtprotoPost, parse_atproto_post_url
 URL_PATTERN = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 TRAILING_PUNCTUATION = ".,!?;:)]}"
 TWITTER_HOSTS = {"twitter.com", "x.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com"}
+# mobile.twitter.com and mobile.x.com serve the same /i/broadcasts/<id> pages.
+TWITTER_BROADCAST_HOSTS = TWITTER_HOSTS | {"mobile.twitter.com", "mobile.x.com"}
+TWITTER_BROADCAST_ID = re.compile(r"[A-Za-z0-9]{8,32}")
 PRECONVERTED_HOSTS = {"fixembed.app", "fixupx.com", "fxtwitter.com", "vxtwitter.com", "bskyx.app"}
 EMBED_REVISION = "154"
 TWITCH_RESERVED_PATHS = {
@@ -92,6 +95,21 @@ def _strict_https_authority(parsed) -> bool:
         return False
 
 
+def twitter_broadcast_id(url: str) -> Optional[str]:
+    """Return the broadcast ID of an X live broadcast link, or None."""
+    url = _unwrap_fixembed_url(url)
+    segments = [segment for segment in urlparse(url).path.split("/") if segment]
+    if (
+        _hostname(url) in TWITTER_BROADCAST_HOSTS
+        and len(segments) == 3
+        and segments[0].lower() == "i"
+        and segments[1].lower() == "broadcasts"
+        and TWITTER_BROADCAST_ID.fullmatch(segments[2])
+    ):
+        return segments[2]
+    return None
+
+
 def social_service(url: str) -> Optional[str]:
     """Return the supported service for a URL based on its hostname."""
     hostname = _hostname(_unwrap_fixembed_url(url))
@@ -133,6 +151,10 @@ def _canonicalize(url: str) -> Optional[tuple[str, str, str]]:
     if host in TWITTER_HOSTS and len(segments) >= 3 and segments[1].lower() == "status" and segments[2].isdigit():
         username, post_id = segments[0], segments[2]
         return "Twitter", f"https://x.com/{username}/status/{post_id}", f"Twitter • {username}"
+
+    broadcast_id = twitter_broadcast_id(url)
+    if broadcast_id:
+        return "Twitter", f"https://x.com/i/broadcasts/{broadcast_id}", "Twitter • Live broadcast"
 
     if host == "instagram.com" and len(segments) >= 2 and segments[0].lower() in {"p", "reel", "reels"}:
         kind = "p" if segments[0].lower() == "p" else "reel"
@@ -335,7 +357,7 @@ def extract_supported_links(
             service, canonical_url, display_text = canonical
             language = None
             mode = None
-            if service == "Twitter":
+            if service == "Twitter" and not twitter_broadcast_id(canonical_url):
                 segments = [segment for segment in urlparse(_unwrap_fixembed_url(raw_url)).path.split("/") if segment]
                 for modifier in segments[3:]:
                     modifier_language = normalize_translation_language(modifier)
@@ -380,7 +402,13 @@ def build_automatic_url(
 ) -> str:
     """Build an automatic-conversion URL, honoring the temporary X provider switch."""
     provider = (twitter_provider or "fixembed").strip().lower()
-    if link.service != "Twitter" or provider not in {"fxtwitter", "fixupx"}:
+    # FxTwitter and FixupX only redirect broadcasts back to x.com, so live
+    # broadcasts always use FixEmbed's own card.
+    if (
+        link.service != "Twitter"
+        or provider not in {"fxtwitter", "fixupx"}
+        or twitter_broadcast_id(link.canonical_url)
+    ):
         return build_fixembed_url(link, quality)
 
     parsed = urlparse(link.canonical_url)
