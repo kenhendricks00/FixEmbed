@@ -1,3 +1,4 @@
+import re
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -122,6 +123,23 @@ class NewPlatformEmbedTests(unittest.TestCase):
             images,
         )
 
+    def test_tumblr_video_is_the_only_gallery_item_when_a_poster_is_available(self):
+        poster = "https://44.media.tumblr.com/post/frame.jpg"
+        video = "https://64.media.tumblr.com/post/s720/clip.mov"
+        payload = {
+            "title": "Post by @lemonsweet · 1 video",
+            "url": "https://lemonsweet.tumblr.com/post/823154073429852160",
+            "description": "19 replies · My nephew sent me this video",
+            "image": poster,
+            "video": {"url": video, "width": 1440, "height": 1080, "thumbnail": poster},
+        }
+        components = serialized_container(build_tumblr_layout(payload))["components"]
+        self.assertIn(payload["description"], str(components))
+        self.assertEqual(
+            [item["media"]["url"] for c in components if c["type"] == 12 for item in c["items"]],
+            [video],
+        )
+
     def test_tumblr_card_keeps_blog_context_gallery_notes_and_timestamp(self):
         payload = {
             "title": "TitleKnown",
@@ -201,6 +219,124 @@ class NewPlatformEmbedTests(unittest.TestCase):
             gallery["items"][0]["media"]["url"],
             payload["video"]["url"],
         )
+
+    # Shape the Worker's handleChannel sends for a live channel: the stream
+    # title, then "<category> · LIVE" and the channel bio in the description.
+    XQC_LIVE_TITLE = (
+        "🟢LIVE🟢CLICK🟢[DRAMA]🟢NEWS🟢*REACT*🟢(GAMES)🟢#1 — IDK?! ~_~ ⭐️"
+    )
+
+    def xqc_live_payload(self, **overrides):
+        payload = {
+            "title": self.XQC_LIVE_TITLE,
+            "description": (
+                "Just Chatting · LIVE\n\n"
+                "THE BEST AT ABSOLUTELY EVERYTHING. THE JUICER. LEADER OF THE JUICERS."
+            ),
+            "url": "https://www.twitch.tv/xqc",
+            "siteName": "FixEmbed • Twitch",
+            "authorName": "xQc",
+            "authorHandle": "@xqc",
+            "authorUrl": "https://www.twitch.tv/xqc",
+            "authorAvatar": "https://static-cdn.jtvnw.net/jtv_user_pictures/xqc.png",
+            "image": "https://static-cdn.jtvnw.net/previews-ttv/live_user_xqc-1280x720.jpg",
+            "timestamp": "2026-12-21T15:02:11Z",
+            "stats": "\U0001f441\ufe0f 52.3K watching",
+            "platform": "twitch",
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_twitch_live_card_shows_plain_title_and_compact_live_category(self):
+        payload = self.xqc_live_payload()
+
+        container = serialized_container(build_twitch_layout(payload))
+        header_section = container["components"][0]
+        header = header_section["components"][0]["content"]
+        gallery = container["components"][1]
+        metadata = container["components"][2]["content"]
+        footer = container["components"][-1]["content"]
+        identity, title_line = header.split("\n")
+
+        self.assertEqual(identity, "**[xQc](https://www.twitch.tv/xqc)**")
+        self.assertNotIn("https://www.twitch.tv/xqc", title_line)
+        self.assertNotIn("###", title_line)
+        # Discord renders "\X" as a literal X, so unescaping gives what users see.
+        self.assertEqual(
+            re.sub(r"\\(.)", r"\1", title_line),
+            self.XQC_LIVE_TITLE,
+        )
+        self.assertNotRegex(title_line, r"(?<!\\)[*_~`|]")
+        self.assertNotIn("THE JUICER", str(container))
+        self.assertEqual(
+            metadata,
+            "-# <:views:1526255708683636896> 52.3K watching · LIVE · Just Chatting",
+        )
+        self.assertEqual(
+            header_section["accessory"]["media"]["url"],
+            payload["authorAvatar"],
+        )
+        self.assertEqual(gallery["items"][0]["media"]["url"], payload["image"])
+        self.assertIn("<:twitch:1527868614269468852>", footer)
+        self.assertIn("<t:", footer)
+
+    def test_twitch_live_card_without_category_keeps_live_badge(self):
+        payload = self.xqc_live_payload(
+            description="LIVE\n\nTHE JUICER.",
+            title="just chatting @everyone",
+        )
+
+        container = serialized_container(build_twitch_layout(payload))
+        header = container["components"][0]["components"][0]["content"]
+
+        self.assertNotIn("@everyone", header)
+        self.assertIn("just chatting @\u200beveryone", header)
+        self.assertNotIn("THE JUICER", str(container))
+        self.assertEqual(
+            container["components"][2]["content"],
+            "-# <:views:1526255708683636896> 52.3K watching · LIVE",
+        )
+
+    def test_twitch_offline_channel_card_keeps_linked_title_and_bio(self):
+        payload = self.xqc_live_payload(
+            title="xQc on Twitch",
+            description="Channel offline\n\nTHE JUICER.",
+            image="https://static-cdn.jtvnw.net/jtv_user_pictures/xqc-banner.png",
+            timestamp=None,
+            stats=None,
+        )
+
+        container = serialized_container(build_twitch_layout(payload))
+        header = container["components"][0]["components"][0]["content"]
+
+        self.assertEqual(
+            header,
+            "**[xQc](https://www.twitch.tv/xqc)**\n"
+            "### [xQc on Twitch](https://www.twitch.tv/xqc)\n"
+            "Channel offline\n\nTHE JUICER.",
+        )
+        self.assertEqual(
+            container["components"][1]["items"][0]["media"]["url"],
+            payload["image"],
+        )
+
+    def test_twitch_vod_keeps_linked_title_even_when_description_mentions_live(self):
+        payload = self.xqc_live_payload(
+            title="[DROPS] yesterday's stream",
+            url="https://www.twitch.tv/videos/2819823618",
+            description="Just Chatting · LIVE",
+            stats="\U0001f441\ufe0f 1.2M views",
+        )
+
+        container = serialized_container(build_twitch_layout(payload))
+        header = container["components"][0]["components"][0]["content"]
+
+        self.assertIn(
+            "### [[DROPS] yesterday's stream]"
+            "(https://www.twitch.tv/videos/2819823618)",
+            header,
+        )
+        self.assertIn("Just Chatting · LIVE", header)
 
 
 class DeviantArtRetrievalTests(unittest.IsolatedAsyncioTestCase):

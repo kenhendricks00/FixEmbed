@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
 import discord
+from discord.utils import escape_markdown, escape_mentions
 
 from fixembed.platforms.client import fetch_embed_payload
 from fixembed.presentation.emojis import format_component_stats
@@ -30,6 +32,13 @@ class PlatformCardSpec:
     content_first: bool = False
     link_author_name_only: bool = False
     merge_context_with_stats: bool = False
+    plain_title: bool = False
+
+
+def _plain_text_line(value: str) -> str:
+    """Show untrusted text literally: no Markdown, links, lists, or pings."""
+    escaped = escape_mentions(escape_markdown(" ".join(value.split())))
+    return re.sub(r"^(\d+)\.", r"\1\\.", escaped)
 
 
 def build_platform_layout(
@@ -69,7 +78,12 @@ def build_platform_layout(
             part for part in (identity, description or title) if part
         )
     else:
-        title_line = f"### [{title}]({source_url})" if source_url else f"### {title}"
+        if spec.plain_title:
+            title_line = _plain_text_line(title)
+        elif source_url:
+            title_line = f"### [{title}]({source_url})"
+        else:
+            title_line = f"### {title}"
         header_text = "\n".join(
             part for part in (identity, title_line, description) if part
         )

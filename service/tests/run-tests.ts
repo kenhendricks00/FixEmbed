@@ -1146,6 +1146,66 @@ const tests: TestCase[] = [
         },
     },
     {
+        name: 'tumblrHandler returns the requested MP4 and poster for both permalink forms',
+        run: async () => {
+            const www = 'https://www.tumblr.com/lemonsweet/823154073429852160/my-nephew-sent-me-this-video-he-made-and-i-have-no';
+            const blog = 'https://lemonsweet.tumblr.com/post/823154073429852160/my-nephew-sent-me-this-video-he-made-and-i-have-no';
+            const video = 'https://64.media.tumblr.com/post/s720/clip.mov';
+            const poster = 'https://44.media.tumblr.com/post/frame.jpg';
+            const originalFetch = globalThis.fetch;
+            let head = `
+                <meta content="${www}" property="og:url">
+                <meta content="19 replies · My nephew sent me this video" property="og:description">
+                <meta content="${video}" property="og:video">
+                <meta content="video/mp4" property="og:video:type">
+                <meta content="1440" property="og:video:width">
+                <meta content="1080" property="og:video:height">
+                <meta content="${poster}" property="og:image">`;
+            globalThis.fetch = async (input) => String(input) === blog
+                ? new Response(null, { status: 302, headers: { Location: www } })
+                : new Response(`<head>${head}</head><body>
+                    <article class="post"><video><source src="https://64.media.tumblr.com/other.mp4"></video></article>
+                </body>`);
+            try {
+                for (const url of [www, blog]) {
+                    const { data } = await tumblrHandler.handle(url, env);
+                    assert.deepEqual(data?.video, { url: video, width: 1440, height: 1080, thumbnail: poster });
+                    assert.equal(data?.image, poster);
+                    assert.equal(data?.images, undefined);
+                    assert.equal(data?.description, '19 replies · My nephew sent me this video');
+                }
+                const valid = head;
+                head = valid.replace(poster, 'https://untrusted.example/poster.jpg').replace('.mov', '.mp4');
+                const direct = await tumblrHandler.handle(blog, env);
+                assert.equal(direct.data?.video?.url, video.replace('.mov', '.mp4'));
+                assert.equal(direct.data?.video?.thumbnail, undefined);
+                assert.equal(direct.data?.image, undefined);
+                for (const invalid of [
+                    valid.replace(www, www.replace('823154073429852160', '123')),
+                    valid.replace(www, www.replace('lemonsweet', 'otherblog')),
+                    valid.replace(video, 'https://64.media.tumblr.com.evil.example/clip.mp4'),
+                    valid.replace(video, 'http://64.media.tumblr.com/clip.mp4'),
+                    valid.replace(video, 'https://64.media.tumblr.com/player.html'),
+                    valid.replace('video/mp4', 'text/html'),
+                    valid + '<meta content="adult" name="rating">',
+                    valid + '<script>{"isAdult":true}</script>',
+                    valid + '<script>{"shouldBlur":true}</script>',
+                    '',
+                ]) {
+                    head = invalid;
+                    const { data } = await tumblrHandler.handle(www, env);
+                    assert.ok(data);
+                    if (head) assert.equal(data.description, '19 replies · My nephew sent me this video');
+                    assert.equal(data.video, undefined);
+                    assert.equal(data.image, undefined);
+                    assert.equal(data.images, undefined);
+                }
+            } finally {
+                globalThis.fetch = originalFetch;
+            }
+        },
+    },
+    {
         name: 'tumblrHandler preserves JSON-LD identity text gallery notes and timestamp',
         run: async () => {
             const originalFetch = globalThis.fetch;

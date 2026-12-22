@@ -1,5 +1,12 @@
 ## Unreleased
 
+#### **Tumblr videos**
+- Fixed Tumblr links showing only the caption and counts when the post has a playable video. Both www and blog links now show the inline video with its poster when Tumblr provides one.
+
+#### **Twitch live channel cards**
+- Fixed live Twitch channel cards in the FixEmbed bot showing raw Markdown and the channel link, for example `(https://www.twitch.tv/xqc)`, next to the stream title. The bot turned the whole stream title into a link, and titles with brackets, asterisks, and similar characters, which are common in emoji-heavy titles like xQc's, broke that link. Only the streamer's name is a link now. The stream title appears on its own line as plain text, with its wording, emoji, punctuation, and brackets exactly as on Twitch.
+- Live cards now show LIVE and the category on the compact line with the viewer count (for example, "52.3K watching · LIVE · Just Chatting") and no longer show the channel's bio. The thumbnail, avatar, viewer count, and footer are unchanged. Offline channel cards, VODs, and clips look the same as before.
+
 #### **X live broadcasts**
 - Added support for X live broadcast links (`x.com/i/broadcasts/<id>`, also on twitter.com, mobile.twitter.com, mobile.x.com, fxtwitter.com, vxtwitter.com, and fixupx.com). Before, FixEmbed only recognized `/status/` links, so the bot ignored broadcasts and the hosted service sent them straight back to X with no card.
 - A broadcast now gets an X card with the host's name, @handle, and avatar; the broadcast title; whether it is live now or has ended (with its length); the view count; the start time; and the current thumbnail as the large image. The card links to the original broadcast. The video itself is not embedded, because X streams broadcasts in a format Discord can't play.

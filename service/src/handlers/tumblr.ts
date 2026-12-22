@@ -3,7 +3,7 @@
  * Reads bounded public permalink metadata and Tumblr's JSON-LD post identity.
  */
 
-import type { Env, HandlerResponse, PlatformHandler } from '../types.ts';
+import type { Env, HandlerResponse, PlatformHandler, VideoEmbed } from '../types.ts';
 import { decodeHtmlEntities, fetchWithTimeout, truncateText } from '../utils/fetch.ts';
 import { getBrandedSiteName, platformColors } from '../utils/embed.ts';
 
@@ -63,7 +63,7 @@ function parseTumblrPostUrl(raw: string): TumblrPostUrl | null {
 function isTrustedTumblrUrl(raw: string): boolean {
     try {
         const url = new URL(raw);
-        return url.protocol === 'https:' && (
+        return url.protocol === 'https:' && !url.username && !url.password && !url.port && (
             url.hostname.toLowerCase() === 'www.tumblr.com'
             || /^[\w-]+\.tumblr\.com$/i.test(url.hostname)
         );
@@ -170,6 +170,7 @@ function trustedTumblrMedia(value: unknown): string | undefined {
         const host = url.hostname.toLowerCase();
         if (
             url.protocol === 'https:'
+            && !url.username && !url.password && !url.port
             && TUMBLR_MEDIA_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`))
         ) {
             return url.toString();
@@ -178,6 +179,33 @@ function trustedTumblrMedia(value: unknown): string | undefined {
         // Ignore malformed page metadata.
     }
     return undefined;
+}
+
+function tumblrVideo(html: string, canonical: string, requested: TumblrPostUrl): VideoEmbed | undefined {
+    const head = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i)?.[1]
+        ?.replace(/<script\b[^>]*>[\s\S]*?<\/script>|<!--[\s\S]*?-->/gi, '');
+    if (!head || metaContent(head, 'og:video:type').toLowerCase() !== 'video/mp4') return;
+    for (const permalink of [canonical, metaContent(head, 'og:url')]) {
+        const post = parseTumblrPostUrl(permalink);
+        if (post?.postId !== requested.postId || post.blog.toLowerCase() !== requested.blog.toLowerCase()) return;
+    }
+
+    // Tumblr serves MP4 renditions with the original .mov suffix.
+    const url = trustedTumblrMedia(metaContent(head, 'og:video'));
+    if (!url) return;
+    const media = new URL(url);
+    if (!/(^|\.)media\.tumblr\.com$/.test(media.hostname) || !/\.(mp4|mov)$/i.test(media.pathname)) return;
+    const poster = trustedTumblrMedia(metaContent(head, 'og:image'));
+    const dimension = (key: string) => {
+        const value = Number(metaContent(head, key));
+        return Number.isSafeInteger(value) && value > 0 && value <= 16384 ? value : 0;
+    };
+    return {
+        url,
+        width: dimension('og:video:width'),
+        height: dimension('og:video:height'),
+        thumbnail: poster && /\.(jpe?g|png|webp|gif)$/i.test(new URL(poster).pathname) ? poster : undefined,
+    };
 }
 
 function tumblrPostFragment(html: string): string {
@@ -196,7 +224,8 @@ function tumblrImages(post: string, jsonLd: TumblrJsonLd | undefined): string[] 
     const largeUrls = [...post.matchAll(/<a\b[^>]*data-big-photo=["']([^"']+)["']/gi)]
         .map((match) => trustedTumblrMedia(match[1]))
         .filter((url): url is string => Boolean(url));
-    const inlineUrls = [...post.matchAll(/<(?:img|source)\b[^>]*(?:data-orig-src|data-src|src)=["']([^"']+)["']/gi)]
+    const imageMarkup = post.replace(/<video\b[^>]*>[\s\S]*?<\/video>/gi, '');
+    const inlineUrls = [...imageMarkup.matchAll(/<(?:img|source)\b[^>]*(?:data-orig-src|data-src|src)=["']([^"']+)["']/gi)]
         .map((match) => trustedTumblrMedia(match[1]))
         .filter((url): url is string => Boolean(url));
     const urls = largeUrls.length ? largeUrls : inlineUrls;
@@ -271,8 +300,8 @@ function normalizeTimestamp(value: unknown): string | undefined {
 
 function isSensitiveTumblrPost(html: string): boolean {
     return (
-        /<meta[^>]+name=["']rating["'][^>]+content=["']adult["']/i.test(html)
-        || /["'](?:isAdult|is_adult)["']\s*:\s*true/i.test(html)
+        /<meta\b(?=[^>]*name=["']rating["'])(?=[^>]*content=["']adult["'])/i.test(html)
+        || /["'](?:isAdult|is_adult|isNsfw|is_nsfw|shouldBlur)["']\s*:\s*true/i.test(html)
         || /["']content_rating["']\s*:\s*["']adult["']/i.test(html)
     );
 }
@@ -319,7 +348,9 @@ export const tumblrHandler: PlatformHandler = {
             const authorUrl = typeof jsonLd?.author?.url === 'string' && isTrustedTumblrUrl(jsonLd.author.url)
                 ? jsonLd.author.url
                 : `https://${parsed.blog}.tumblr.com/`;
-            const images = tumblrImages(post, jsonLd);
+            const sensitive = isSensitiveTumblrPost(result.html);
+            const video = sensitive ? undefined : tumblrVideo(result.html, result.canonical, parsed);
+            const images = video ? [] : tumblrImages(post, jsonLd);
             const noteMatch = result.html.match(/\b([\d,]+)\s+notes?\b/i);
             const notes = noteMatch ? Number(noteMatch[1].replace(/,/g, '')) : 0;
             const tagContext = tumblrTagContext(jsonLd?.keywords)
@@ -337,12 +368,13 @@ export const tumblrHandler: PlatformHandler = {
                     authorHandle: `@${parsed.blog}`,
                     authorUrl,
                     authorAvatar: jsonLdImage(jsonLd?.author),
-                    image: images.length === 1 ? images[0] : undefined,
+                    video,
+                    image: video?.thumbnail ?? (images.length === 1 ? images[0] : undefined),
                     images: images.length > 1 ? images : undefined,
                     timestamp: normalizeTimestamp(jsonLd?.datePublished),
                     stats: notes > 0 ? `📝 ${notes.toLocaleString('en-US')} notes` : undefined,
                     context: tagContext,
-                    sensitive: isSensitiveTumblrPost(result.html),
+                    sensitive,
                     color: platformColors.tumblr,
                     platform: 'tumblr',
                 },
