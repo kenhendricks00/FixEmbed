@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Literal, Optional
+from typing import Any, Optional
 
 from discord.utils import escape_markdown
 
@@ -43,7 +43,6 @@ def build_component_footer(
     timestamp: Optional[int],
     branding: Optional[FooterBranding] = None,
     translated_from: Optional[str] = None,
-    timestamp_style: Literal["R", "f"] = "R",
 ) -> str:
     """Link the two destinations through their existing brand labels."""
     fixembed_label = (
@@ -65,7 +64,7 @@ def build_component_footer(
         )
         parts = [identity, f"{platform_emoji} {platform_label}"]
     if timestamp is not None:
-        parts.append(f"<t:{timestamp}:{timestamp_style}>")
+        parts.append(f"<t:{timestamp}:R>")
     if branding is not None:
         parts.append(f"via {fixembed_emoji} {fixembed_label}")
     source_language = escape_component_text(translated_from or "")[:50]

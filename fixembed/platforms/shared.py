@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Literal, Mapping, Optional
+from typing import Any, Mapping, Optional
 
 import discord
 from discord.utils import escape_markdown, escape_mentions
@@ -33,7 +33,6 @@ class PlatformCardSpec:
     link_author_name_only: bool = False
     merge_context_with_stats: bool = False
     plain_title: bool = False
-    timestamp_style: Literal["R", "f"] = "R"
 
 
 def _plain_text_line(value: str) -> str:
@@ -162,7 +161,6 @@ def build_platform_layout(
                     source_url=source_url,
                     converted_url=converted_url,
                     timestamp=parse_post_timestamp(payload.get("timestamp")),
-                    timestamp_style=spec.timestamp_style,
                     branding=footer_branding,
                     translated_from=translated_source_name(payload),
                 )

@@ -141,7 +141,7 @@ class NewPlatformEmbedTests(unittest.TestCase):
                 self.assertEqual(parts[0]["accessory"]["media"]["url"], payload["authorAvatar"])
                 self.assertIn(payload["description"], parts[0]["components"][0]["content"])
                 self.assertEqual(parts[1]["items"][0]["media"]["url"], payload["video"]["url"])
-                self.assertIn("<t:1785020898:f>", parts[-1]["content"])
+                self.assertIn("<t:1785020898:R>", parts[-1]["content"])
                 for count in ("2,838", "5,005"):
                     self.assertEqual(str(parts).count(count), int(enabled))
                 if enabled:
