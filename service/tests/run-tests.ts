@@ -1146,6 +1146,53 @@ const tests: TestCase[] = [
         },
     },
     {
+        name: 'tumblrHandler selects the exact blog and string post ID for caption, counts, avatar and publication',
+        run: async () => {
+            const originalFetch = globalThis.fetch;
+            const id = '823154073429852160';
+            const avatar = 'https://64.media.tumblr.com/avatar.pnj';
+            const post = {
+                id, idString: id, blogName: 'lemonsweet',
+                blog: { name: 'lemonsweet', avatar: [{ url: 'https://evil.example/avatar.png' }, { url: avatar }] },
+                timestamp: 1785020898, updated: 1790000000,
+                content: [{ type: 'video' }, { type: 'text', text: 'My nephew sent me this video ' }],
+                replyCount: 19, reblogCount: 2838, likeCount: 5005, noteCount: 7862,
+            };
+            const decoy = { ...post, timestamp: 1, likeCount: 999, summary: 'Wrong post with 999 notes' };
+            const others = [
+                { ...decoy, id: '823154073429852161', idString: '823154073429852161' },
+                { ...decoy, id: Number(id), idString: undefined },
+                { ...decoy, blogName: 'other', blog: { name: 'other', avatar: [{ url: avatar }] } },
+            ];
+            const state = (objects: unknown[]) => JSON.stringify({ PeeprRoute: { initialTimeline: { objects } } });
+            let json = state([...others, post]);
+            globalThis.fetch = async () => new Response(`
+                <meta content="💬 19  🔁 2838  ❤️ 5005 · Fallback caption" property="og:description">
+                <script type="application/json" id="___INITIAL_STATE___">${json}</script>`);
+            const url = `https://www.tumblr.com/lemonsweet/${id}`;
+            try {
+                const { data } = await tumblrHandler.handle(url, env);
+                assert.equal(data?.authorAvatar, avatar);
+                assert.equal(data?.timestamp, '2026-07-25T23:08:18.000Z');
+                assert.equal(data?.description, 'My nephew sent me this video');
+                assert.equal(data?.stats, '💬 19  🔁 2,838  ❤️ 5,005');
+                for (const fallback of [state(others), '{broken', state([{
+                    ...post, timestamp: null, blog: { name: 'lemonsweet', avatar: [{ url: 'https://media.tumblr.com.evil.example/a.jpg' }] },
+                    content: [], replyCount: -1, likeCount: '999', reblogCount: null, noteCount: null,
+                }])]) {
+                    json = fallback;
+                    const result = await tumblrHandler.handle(url, env);
+                    assert.equal(result.data?.authorAvatar, undefined);
+                    assert.equal(result.data?.timestamp, undefined);
+                    assert.equal(result.data?.description, 'Fallback caption');
+                    assert.equal(result.data?.stats, undefined);
+                }
+            } finally {
+                globalThis.fetch = originalFetch;
+            }
+        },
+    },
+    {
         name: 'tumblrHandler returns the requested MP4 and poster for both permalink forms',
         run: async () => {
             const www = 'https://www.tumblr.com/lemonsweet/823154073429852160/my-nephew-sent-me-this-video-he-made-and-i-have-no';

@@ -10,6 +10,7 @@ from fixembed.platforms.deviantart import (
 from fixembed.platforms.tiktok import build_tiktok_layout
 from fixembed.platforms.tumblr import build_tumblr_layout
 from fixembed.platforms.twitch import build_twitch_layout
+from fixembed.presentation.preferences import CardPreferences
 
 
 def serialized_container(layout):
@@ -122,6 +123,29 @@ class NewPlatformEmbedTests(unittest.TestCase):
             ],
             images,
         )
+
+    def test_tumblr_stats_follow_video_and_can_be_hidden_without_losing_post_time(self):
+        payload = {
+            "url": "https://lemonsweet.tumblr.com/post/823154073429852160",
+            "authorAvatar": "https://64.media.tumblr.com/avatar.pnj",
+            "description": "My nephew sent me this video",
+            "video": {"url": "https://64.media.tumblr.com/clip.mov"},
+            "stats": "💬 19  🔁 2,838  ❤️ 5,005",
+            "timestamp": "2026-07-25T23:08:18.000Z",
+        }
+        for enabled in (True, False):
+            with self.subTest(show_stats=enabled):
+                layout = build_tumblr_layout(payload, card_preferences=CardPreferences(show_stats=enabled))
+                parts = serialized_container(layout)["components"]
+                self.assertEqual([part["type"] for part in parts], [9, 12, 10, 14, 10] if enabled else [9, 12, 14, 10])
+                self.assertEqual(parts[0]["accessory"]["media"]["url"], payload["authorAvatar"])
+                self.assertIn(payload["description"], parts[0]["components"][0]["content"])
+                self.assertEqual(parts[1]["items"][0]["media"]["url"], payload["video"]["url"])
+                self.assertIn("<t:1785020898:f>", parts[-1]["content"])
+                for count in ("2,838", "5,005"):
+                    self.assertEqual(str(parts).count(count), int(enabled))
+                if enabled:
+                    self.assertIn("<:comment:1526254715250282506> 19", parts[2]["content"])
 
     def test_tumblr_video_is_the_only_gallery_item_when_a_poster_is_available(self):
         poster = "https://44.media.tumblr.com/post/frame.jpg"

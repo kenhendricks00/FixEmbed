@@ -292,6 +292,50 @@ function tumblrPostBody(post: string): string {
     return blocks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+type TimelinePost = {
+    id?: unknown;
+    idString?: unknown;
+    blogName?: unknown;
+    blog?: { name?: unknown; avatar?: { url?: unknown }[] };
+    content?: { type?: unknown; text?: unknown }[];
+    timestamp?: unknown;
+    replyCount?: unknown;
+    reblogCount?: unknown;
+    likeCount?: unknown;
+    noteCount?: unknown;
+};
+
+function timelinePost(html: string, requested: TumblrPostUrl): TimelinePost | undefined {
+    const json = html.match(/<script\b[^>]*\sid=["']___INITIAL_STATE___["'][^>]*>([\s\S]*?)<\/script>/i)?.[1];
+    if (!json) return;
+    try {
+        const objects: TimelinePost[] = JSON.parse(json)?.PeeprRoute?.initialTimeline?.objects;
+        if (!Array.isArray(objects)) return;
+        const blog = requested.blog.toLowerCase();
+        return objects.find((item) =>
+            (item?.idString ?? item?.id) === requested.postId
+            && (typeof item.id !== 'string' || item.id === requested.postId)
+            && (item.blog?.name ?? item.blogName) === blog
+            && (item.blogName === undefined || item.blogName === blog)
+        );
+    } catch {
+        return;
+    }
+}
+
+function timelineStats(post: TimelinePost): string | undefined {
+    const count = (icon: string, value: unknown) =>
+        typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+            ? `${icon} ${value.toLocaleString('en-US')}` : undefined;
+    const stats = [
+        count('💬', post.replyCount),
+        count('🔁', post.reblogCount),
+        count('❤️', post.likeCount),
+    ].filter(Boolean).join('  ');
+    const notes = count('📝', post.noteCount);
+    return stats || (notes ? `${notes} notes` : undefined);
+}
+
 function normalizeTimestamp(value: unknown): string | undefined {
     if (typeof value !== 'string') return undefined;
     const parsed = new Date(value);
@@ -332,14 +376,27 @@ export const tumblrHandler: PlatformHandler = {
         if (!parsed) return { success: false, error: 'Invalid Tumblr URL' };
         try {
             const result = await fetchTumblrHtml(parsed.canonical);
+            const entry = timelinePost(result.html, parsed);
+            const avatar = entry?.blog?.avatar;
+            const authorAvatar = Array.isArray(avatar)
+                ? avatar.map((image) => trustedTumblrMedia(image?.url)).find(Boolean)
+                : undefined;
+            const caption = Array.isArray(entry?.content) ? entry.content
+                .map((block) => block?.type === 'text' && typeof block.text === 'string' ? block.text.trim() : '')
+                .filter(Boolean).join('\n\n') : '';
+            const seconds = entry?.timestamp;
+            const published = typeof seconds === 'number' && Number.isSafeInteger(seconds) && seconds > 0
+                ? new Date(seconds * 1000).toJSON() ?? undefined : undefined;
             const jsonLd = tumblrJsonLd(result.html);
             const post = tumblrPostFragment(result.html);
             const pageTitle = metaContent(result.html, 'og:title').trim();
             const title = truncateText(pageTitle || 'Tumblr post', 300);
             const description = truncateText(
-                tumblrPostBody(post)
+                caption || tumblrPostBody(post)
                 || (typeof jsonLd?.articleBody === 'string' ? jsonLd.articleBody : '')
-                || metaContent(result.html, 'og:description'),
+                || metaContent(result.html, 'og:description').replace(
+                    /^💬\s*[\d,]+\s+🔁\s*[\d,]+\s+❤️?\s*[\d,]+\s*·\s*/u, '',
+                ),
                 2_800,
             );
             const authorName = pageTitle || (typeof jsonLd?.author?.name === 'string'
@@ -351,7 +408,8 @@ export const tumblrHandler: PlatformHandler = {
             const sensitive = isSensitiveTumblrPost(result.html);
             const video = sensitive ? undefined : tumblrVideo(result.html, result.canonical, parsed);
             const images = video ? [] : tumblrImages(post, jsonLd);
-            const noteMatch = result.html.match(/\b([\d,]+)\s+notes?\b/i);
+            const noteMatch = result.html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+                .match(/\b([\d,]+)\s+notes?\b/i);
             const notes = noteMatch ? Number(noteMatch[1].replace(/,/g, '')) : 0;
             const tagContext = tumblrTagContext(jsonLd?.keywords)
                 || tumblrTagContext(metaContent(result.html, 'keywords'))
@@ -367,12 +425,12 @@ export const tumblrHandler: PlatformHandler = {
                     authorName: authorName || parsed.blog,
                     authorHandle: `@${parsed.blog}`,
                     authorUrl,
-                    authorAvatar: jsonLdImage(jsonLd?.author),
+                    authorAvatar: entry ? authorAvatar : jsonLdImage(jsonLd?.author),
                     video,
                     image: video?.thumbnail ?? (images.length === 1 ? images[0] : undefined),
                     images: images.length > 1 ? images : undefined,
-                    timestamp: normalizeTimestamp(jsonLd?.datePublished),
-                    stats: notes > 0 ? `📝 ${notes.toLocaleString('en-US')} notes` : undefined,
+                    timestamp: entry ? published : normalizeTimestamp(jsonLd?.datePublished),
+                    stats: entry ? timelineStats(entry) : notes > 0 ? `📝 ${notes.toLocaleString('en-US')} notes` : undefined,
                     context: tagContext,
                     sensitive,
                     color: platformColors.tumblr,

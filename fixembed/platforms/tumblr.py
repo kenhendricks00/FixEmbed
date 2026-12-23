@@ -21,6 +21,7 @@ TUMBLR_SPEC = PlatformCardSpec(
     "<:tumblr:1527868615393546400>",
     content_first=True,
     link_author_name_only=True,
+    timestamp_style="f",
 )
 
 

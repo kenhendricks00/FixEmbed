@@ -1,5 +1,8 @@
 ## Unreleased
 
+#### **Tumblr post details**
+- Tumblr cards now show the blog avatar and the original publication date and time. Replies, reblogs, and likes appear below the media and disappear when you turn off stats. The caption stays free of duplicate counts.
+
 #### **Tumblr videos**
 - Fixed Tumblr links showing only the caption and counts when the post has a playable video. Both www and blog links now show the inline video with its poster when Tumblr provides one.
 
