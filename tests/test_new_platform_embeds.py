@@ -124,9 +124,50 @@ class NewPlatformEmbedTests(unittest.TestCase):
             images,
         )
 
+    def test_tumblr_heading_links_handle_to_post_even_without_caption(self):
+        url = "https://www.tumblr.com/blue-moon/123/a-post"
+        image = "https://64.media.tumblr.com/photo.jpg"
+        for extra, caption in [
+            ({"description": "Text only"}, "Text only"),
+            ({"image": image, "description": ""}, ""),
+            ({"image": image, "description": "#hidden"}, ""),
+        ]:
+            with self.subTest(extra=extra):
+                payload = {
+                    "url": url,
+                    "authorHandle": "blue-moon",
+                    "authorName": "Blue Moon",
+                    "authorUrl": "https://blue-moon.tumblr.com/",
+                    "title": "Post by @blue-moon · 1 photo",
+                    **extra,
+                }
+                layout = build_tumblr_layout(payload, card_preferences=CardPreferences(show_hashtags=False))
+                parts = serialized_container(layout)["components"]
+                self.assertEqual(parts[0]["content"], f"**[@blue-moon]({url})**" + (f"\n{caption}" if caption else ""))
+                self.assertNotIn("Post by", str(parts))
+                if "image" in extra:
+                    self.assertEqual(parts[1]["items"][0]["media"]["url"], image)
+
+    def test_tumblr_heading_rejects_mentions_and_unsafe_destinations(self):
+        url = "https://example.tumblr.com/post/123"
+        for handle in (None, 123, "@everyone", "here", "@bad](https://evil.example)", "<@123>"):
+            with self.subTest(handle=handle):
+                payload = {"url": url, "authorHandle": handle, "authorName": "Post by @everyone"}
+                header = serialized_container(build_tumblr_layout(payload))["components"][0]["content"]
+                self.assertEqual(header, f"**[Tumblr]({url})**")
+        for invalid in ("", "https://example.tumblr.com/", "https://evil.example/post/123", url + ") @everyone"):
+            payload = {"url": invalid, "authorHandle": "@example", "authorUrl": "https://example.tumblr.com/"}
+            parts = serialized_container(build_tumblr_layout(payload))["components"]
+            self.assertEqual(parts[0]["content"], "**@example**")
+            self.assertNotIn("](", str(parts))
+
     def test_tumblr_stats_follow_video_and_can_be_hidden_without_losing_post_time(self):
         payload = {
             "url": "https://lemonsweet.tumblr.com/post/823154073429852160",
+            "authorHandle": "@lemonsweet",
+            "authorUrl": "https://lemonsweet.tumblr.com/",
+            "authorName": "Post by @lemonsweet · 1 video",
+            "title": "Post by @lemonsweet · 1 video",
             "authorAvatar": "https://64.media.tumblr.com/avatar.pnj",
             "description": "My nephew sent me this video",
             "video": {"url": "https://64.media.tumblr.com/clip.mov"},
@@ -139,7 +180,11 @@ class NewPlatformEmbedTests(unittest.TestCase):
                 parts = serialized_container(layout)["components"]
                 self.assertEqual([part["type"] for part in parts], [9, 12, 10, 14, 10] if enabled else [9, 12, 14, 10])
                 self.assertEqual(parts[0]["accessory"]["media"]["url"], payload["authorAvatar"])
-                self.assertIn(payload["description"], parts[0]["components"][0]["content"])
+                self.assertEqual(
+                    parts[0]["components"][0]["content"],
+                    f"**[@lemonsweet]({payload['url']})**\n{payload['description']}",
+                )
+                self.assertNotIn("Post by", str(parts))
                 self.assertEqual(parts[1]["items"][0]["media"]["url"], payload["video"]["url"])
                 self.assertIn("<t:1785020898:R>", parts[-1]["content"])
                 for count in ("2,838", "5,005"):
@@ -187,11 +232,8 @@ class NewPlatformEmbedTests(unittest.TestCase):
         header = container["components"][0]["components"][0]["content"]
         gallery = container["components"][1]
 
-        self.assertIn(
-            "**[TitleKnown](https://titleknown.tumblr.com/)**",
-            header,
-        )
-        self.assertNotIn("@titleknown", header)
+        self.assertEqual(header.splitlines()[0], f"**[@titleknown]({payload['url']})**")
+        self.assertEqual(header.count("@titleknown"), 1)
         self.assertIn("A complete Tumblr post summary.", header)
         self.assertNotIn("###", header)
         self.assertIn("<:note:1527889882746323094> 887 notes", rendered)

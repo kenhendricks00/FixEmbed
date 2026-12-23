@@ -1,6 +1,7 @@
 ## Unreleased
 
 #### **Tumblr post details**
+- The Tumblr heading shows the author's @handle once and links directly to the post. Posts without a caption no longer show an automatic title.
 - Tumblr cards now show the blog avatar and how long ago the post was published. Hover over the timestamp in Discord to see the original date and time. Replies, reblogs, and likes appear below the media when stats are on and stay out of the caption.
 
 #### **Tumblr videos**

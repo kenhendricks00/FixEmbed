@@ -33,6 +33,7 @@ class PlatformCardSpec:
     link_author_name_only: bool = False
     merge_context_with_stats: bool = False
     plain_title: bool = False
+    show_title: bool = True
 
 
 def _plain_text_line(value: str) -> str:
@@ -52,6 +53,8 @@ def build_platform_layout(
     preferences = card_preferences or CardPreferences()
     source_url = str(payload.get("url") or "").strip()
     title = str(payload.get("title") or f"{spec.display_name} post").strip()
+    if not spec.show_title:
+        title = ""
     description = str(
         payload.get("description") or payload.get("caption") or ""
     ).strip()
@@ -120,7 +123,7 @@ def build_platform_layout(
                     *(
                         discord.MediaGalleryItem(
                             url,
-                            description=(description or title)[:1024],
+                            description=(description or title or spec.display_name)[:1024],
                             spoiler=spoiler,
                         )
                         for url in gallery_urls
